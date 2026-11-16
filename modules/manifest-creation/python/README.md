@@ -1,12 +1,12 @@
 # Python manifest creation
 
-Python port of the DWIS DTO manifest conversion rules, using the shared
+DWIS CONFIG converter with server-ready output by default, using the shared
 `model-dwis-config/assets/DWISVocabulary.ttl` as the vocabulary authority.
 Requires Python 3.11+ and `rdflib>=7.1,<8`; no .NET runtime is needed.
 `uv run` installs the dependency declared in the script when necessary.
 
 In this repository, the converter defaults to the shared skill asset. The copy bundled in
-`model-dwis-config/scripts/manifest-creation/` defaults to that skill's `assets/` directory,
+`model-dwis-config/scripts/manifest-tools/` defaults to that skill's `assets/` directory,
 including when the skill directory is relocated or renamed. For a standalone distribution,
 ship the script, license files, and a Turtle ontology, then supply `--ontology <path.ttl>`.
 Input/output and explicit ontology paths are relative to the caller's working directory.
@@ -47,32 +47,59 @@ wobPoint HasDynamicValue wobSignal
 wobPoint IsOfMeasurableQuantity ForceDrillingQuantity
 ```
 
-## Conversion behavior
+## Server output (default)
 
-- Exact `DynamicDrillingSignal` declarations become `InjectedVariables`; all other
-  declarations become `InjectedNodes`.
-- Node fields include the declared type's attributes followed by inherited attributes,
-  initially `null`. Assignments such as `provider.ProviderName = "Acme"` update a field
-  on the first declaration with that individual name. Field values remain strings,
-  including any literal quotes, matching the C# DTO.
-- References to individuals use the `Nodes` or `Variables` namespace. `BelongsToClass`
-  and class shorthand objects use the vocabulary namespace `http://ddhub.no/`. As in
-  the DTO, subjects of class assertions and implicit references use `Nodes`, even for
-  dynamic signals.
-- References are emitted in ordinary-reference, class-assertion, implicit-reference
-  order, preserving source order within each group. Repeated declarations and triples
-  are preserved, including multiple types for the same individual.
-- `ManifestName` and `ProvidedVariables` remain `null`; source-server settings retain
-  their DTO defaults. Only the exact dynamic-signal type is treated as a variable,
-  without subclass inference.
-- Local vocabulary declarations (`NOUN`, `VERB`, `NOUN-ATTRIBUTE`, and
-  `SPECIALIZED-NOUN-ATTRIBUTE`) are included in `InjectedVocabulary`. Local nouns can
-  be instantiated and used as class objects. Relation verbs must be standard verbs,
-  matching the upstream parser. Attribute inheritance resolves standard parents.
+The default CLI and `create_manifest(...)` produce the format verified against the
+DDHub reference server. The CONFIG input is never changed.
+
+- Every node has a nonempty `BrowseName`. Only explicitly assigned fields are emitted;
+  unassigned inherited fields are omitted rather than sent with null values.
+- Multiple declarations of one individual are merged into one node. The most specific
+  compatible type becomes its primary type, and additional types become `BelongsToClass`
+  references. Repeated references are deduplicated.
+- Unassigned `DrillingSignal` individuals (including dynamic subclasses) become
+  `ProvidedVariables`, written by the injecting client. A `HasValue` reference to one of
+  these variables becomes `HasDynamicValue`. All references to a variable, including
+  class and unit references, use `ProvidedVariables` consistently.
+- An explicitly assigned static signal, such as `DrillingSignal:delay` followed by
+  `delay.Value = 2`, stays a node with its literal `Value` field and `HasValue` relations.
+  Explicit values on a dynamic signal are rejected instead of silently discarded.
+- Provided variables default to scalar `double`. Use `--data-type float` (or `double`,
+  `int`, `long`, `short`, `string`) to select another type, or
+  `create_manifest(..., data_type="float")` in Python. The CONFIG does not specify a
+  source OPC UA endpoint or runtime array dimensions; the converter does not invent them.
+- `InjectedVariables` is empty: this mode creates local, client-written variables rather
+  than external-server subscriptions. `ManifestName` is derived from the provider name.
+- Sensor, location, class, physical quantity, and unit relations are retained. Injection
+  success does not prove a particular server version applied every semantic relation;
+  inspect the server references when these are required by a consumer.
+
+The conversion assumes an unassigned signal will receive values at runtime. To preserve
+the historical DTO projection instead, select `--format dto` or
+`create_manifest(..., output_format="dto")`. DTO mode retains its null defaults,
+external `InjectedVariables`, repeated declarations, and upstream reference behavior.
+It exists for compatibility and pinned-library comparisons, not as the recommended
+format for injection. Local vocabulary definitions retain the existing parser support.
+
+### OPC UA invocation
+
+The tested reference server declares `Inject.ManifestFile` as a **String array**.
+Put the complete serialized manifest in its first element. With `asyncua`:
+
+```python
+result = await client.get_node("ns=2;s=DDHubServer").call_method(
+    ua.NodeId.from_string("ns=2;s=Inject"),
+    ua.Variant([json.dumps(manifest)], ua.VariantType.String),
+)
+```
+
+Pass a `NodeId` object for the method: `asyncua` interprets a plain string method
+argument as a browse path. A scalar String is rejected by this server with
+`BadTypeMismatch`. Check both the UA status and the JSON result's `Success` value.
 
 This converter checks syntax and vocabulary names, not full semantic consistency,
 domains/ranges, or graph connectivity. Declare individuals before their references or
-attribute assignments.
+attribute assignments. Validate the CONFIG before conversion.
 
 ## Intentional input-handling fixes
 

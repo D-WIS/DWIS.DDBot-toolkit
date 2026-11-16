@@ -107,7 +107,7 @@ def _definition(name: str, kind: str) -> dict:
     return result
 
 
-def create_manifest(
+def _create_dto_manifest(
     text: str, provider: str, company: str, *, ontology_path: str | Path | None = None
 ) -> dict:
     """Convert CONFIG text to a JSON-compatible manifest; raise ValueError on bad input.
@@ -316,12 +316,160 @@ def create_manifest(
     )
 
 
+DATA_TYPES = ("double", "float", "int", "long", "short", "string")
+
+
+def create_manifest(
+    text: str,
+    provider: str,
+    company: str,
+    *,
+    ontology_path: str | Path | None = None,
+    output_format: str = "server",
+    data_type: str = "double",
+) -> dict:
+    """Convert CONFIG to a server manifest, or opt into the historical DTO projection.
+
+    Signals without an assigned Value become client-written ProvidedVariables.
+    Explicit static Values remain fields. The caller chooses the runtime data type;
+    the default is a scalar double, as used by the reference simulator.
+    """
+    if output_format not in ("server", "dto"):
+        raise ValueError("Output format must be server or dto.")
+    if data_type not in DATA_TYPES:
+        raise ValueError(f"Unsupported data type {data_type}.")
+    manifest = _create_dto_manifest(text, provider, company, ontology_path=ontology_path)
+    if output_format == "dto":
+        return manifest
+
+    nouns = load_vocabulary(ontology_path)["Nouns"]
+    local_nouns = {n["Name"]: n for n in manifest["InjectedVocabulary"]["Nouns"]}
+
+    def derives(name, ancestor, seen=None):
+        if name == ancestor:
+            return True
+        seen = set() if seen is None else seen
+        if name in seen:
+            return False
+        seen.add(name)
+        noun = nouns.get(name) or local_nouns.get(name) or {}
+        parents = noun.get("ParentNounNames", [noun.get("ParentNounName")])
+        return any(p and derives(p, ancestor, seen) for p in parents)
+
+    # Merge declarations by identity; extra types are assertions, not duplicate nodes.
+    individuals = {}
+    for node in manifest["InjectedNodes"]:
+        name = node["UniqueName"]
+        entry = individuals.setdefault(name, {"types": [], "fields": {}})
+        if node["TypeDictionaryURI"] not in entry["types"]:
+            entry["types"].append(node["TypeDictionaryURI"])
+        for field in node["Fields"] or []:
+            if field["FieldValue"] is not None:
+                entry["fields"][field["FieldName"]] = field["FieldValue"]
+    for variable in manifest["InjectedVariables"]:
+        entry = individuals.setdefault(variable["InjectedName"], {"types": [], "fields": {}})
+        if "DynamicDrillingSignal" not in entry["types"]:
+            entry["types"].append("DynamicDrillingSignal")
+
+    provided = set()
+    for name, entry in individuals.items():
+        dynamic = any(derives(t, "DynamicDrillingSignal") for t in entry["types"])
+        signal = any(derives(t, "DrillingSignal") for t in entry["types"])
+        if dynamic or (signal and "Value" not in entry["fields"]):
+            if entry["fields"]:
+                raise ValueError(
+                    f"Signal {name} has assigned fields and cannot be converted to a "
+                    "ProvidedVariable without losing values; use a static DrillingSignal "
+                    "with Value or --format dto."
+                )
+            provided.add(name)
+
+    def identifier(name):
+        return dict(NameSpace="ProvidedVariables" if name in provided else "Nodes", ID=name)
+
+    references = []
+    reference_keys = set()
+
+    def add_reference(subject, verb, obj):
+        ref = dict(Subject=subject, VerbURI=verb, Object=obj)
+        key = json.dumps(ref, sort_keys=True)
+        if key not in reference_keys:
+            references.append(ref)
+            reference_keys.add(key)
+
+    nodes = []
+    for name, entry in individuals.items():
+        if name in provided:
+            continue
+        types = entry["types"]
+        primary = types[0]
+        for typename in types[1:]:
+            if derives(typename, primary):
+                primary = typename
+        nodes.append(
+            dict(
+                TypeDictionaryURI=primary,
+                BrowseName=name,
+                UniqueName=name,
+                DisplayName=name,
+                Fields=[dict(FieldName=k, FieldValue=v) for k, v in entry["fields"].items()]
+                or None,
+            )
+        )
+        for typename in types:
+            if typename != primary:
+                class_ns = "Vocabulary" if typename in local_nouns else URI
+                class_id = typename if typename in local_nouns else URI + typename
+                add_reference(
+                    identifier(name), URI + "BelongsToClass", dict(NameSpace=class_ns, ID=class_id)
+                )
+
+    for ref in manifest["InjectedReferences"]:
+        subject = identifier(ref["Subject"]["ID"])
+        obj = ref["Object"].copy()
+        if obj["NameSpace"] in ("Nodes", "Variables"):
+            obj = identifier(obj["ID"])
+        elif obj["NameSpace"] == URI and obj["ID"].removeprefix(URI) in local_nouns:
+            obj = dict(NameSpace="Vocabulary", ID=obj["ID"].removeprefix(URI))
+        verb = ref["VerbURI"]
+        if verb == URI + "HasValue" and obj["NameSpace"] == "ProvidedVariables":
+            verb = URI + "HasDynamicValue"
+        if verb == URI + "HasDynamicValue" and obj["NameSpace"] != "ProvidedVariables":
+            raise ValueError(f"HasDynamicValue target {obj['ID']} must be an unassigned signal.")
+        add_reference(subject, verb, obj)
+
+    manifest.update(
+        ManifestName=f"{provider.strip()} signals",
+        InjectedNodes=nodes,
+        InjectedVariables=[],
+        ProvidedVariables=[
+            dict(VariableID=name, Rank=0, Dimensions=None, DataType=data_type)
+            for name in individuals
+            if name in provided
+        ],
+        InjectedReferences=references,
+    )
+    return manifest
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for short, name in (("i", "input"), ("p", "provider"), ("c", "company"), ("o", "output")):
         parser.add_argument(f"-{short}", f"--{name}")
     parser.add_argument(
         "--ontology", help="DWIS Turtle ontology; defaults to the shared skill asset"
+    )
+    parser.add_argument(
+        "--format",
+        choices=("server", "dto"),
+        default="server",
+        help="server (default): injectable client-written signals; dto: historical DTO projection",
+    )
+    parser.add_argument(
+        "--data-type",
+        choices=DATA_TYPES,
+        default="double",
+        help="scalar type for provided signals (default: double)",
     )
     parser.add_argument(
         "positional",
@@ -360,6 +508,8 @@ def main(argv=None) -> int:
             values["provider"],
             values["company"],
             ontology_path=ontology,
+            output_format=options.format,
+            data_type=options.data_type,
         )
         target.write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

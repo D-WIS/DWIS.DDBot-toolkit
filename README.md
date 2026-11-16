@@ -107,7 +107,7 @@ model-dwis-config/                 complete installable Skill
   assets/                          ontology and example corpus
   scripts/ddbot.py                 CLI entry point
   scripts/ddbot_toolkit/           Python implementation
-  scripts/manifest-creation/       optional converter using the shared TTL ontology
+  scripts/manifest-tools/       manifest conversion and OPC UA injection tools
 docs/                              design and maintenance documentation
 tests/                             capability tests
 scripts/                           repository maintenance scripts
@@ -147,8 +147,8 @@ separate language implementations and dependencies.
 [`modules/manifest-creation/python/`](modules/manifest-creation/python/README.md) converts DWIS CONFIG
 files regardless of their extension (including `.dwis`) to manifest JSON using Python 3.11+ and `rdflib`, with the shared
 `model-dwis-config/assets/DWISVocabulary.ttl` as the vocabulary source.
-The skill bundles a copy in `model-dwis-config/scripts/manifest-creation/` and offers conversion
-after delivering the final CONFIG. Conversion runs only when explicitly requested and writes a
+The skill bundles a copy in `model-dwis-config/scripts/manifest-tools/` and documents optional conversion
+and injection in a guide loaded only when requested. Conversion runs only when explicitly requested and writes a
 separate JSON file, preserving the CONFIG. Keep the bundled script and licenses in sync with
 the standalone Python module; the bundled README documents skill usage, while the module README
 contains standalone usage and development details.

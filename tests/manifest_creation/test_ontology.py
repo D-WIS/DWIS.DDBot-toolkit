@@ -73,7 +73,11 @@ d:Relates a owl:ObjectProperty .
 """
     )
     result = manifest_creation.create_manifest(
-        "Child:a\nRoot:b\na Relates b\na.Shared = 7", "P", "C", ontology_path=ontology
+        "Child:a\nRoot:b\na Relates b\na.Shared = 7",
+        "P",
+        "C",
+        ontology_path=ontology,
+        output_format="dto",
     )
     assert result["InjectedNodes"][0]["Fields"] == [
         {"FieldName": "Own", "FieldValue": None},
@@ -125,8 +129,8 @@ def test_cli_refuses_overwriting_ontology(tmp_path):
 
 def test_relocated_skill_uses_its_shared_ttl_without_json_snapshot(tmp_path):
     installed = tmp_path / "renamed-skill"
-    script_dir = installed / "scripts" / "manifest-creation"
-    shutil.copytree(ROOT / "model-dwis-config/scripts/manifest-creation", script_dir)
+    script_dir = installed / "scripts" / "manifest-tools"
+    shutil.copytree(ROOT / "model-dwis-config/scripts/manifest-tools", script_dir)
     (installed / "assets").mkdir()
     shutil.copy(ROOT / "model-dwis-config/assets/DWISVocabulary.ttl", installed / "assets")
     source = tmp_path / "input.dwis"
@@ -141,6 +145,8 @@ def test_relocated_skill_uses_its_shared_ttl_without_json_snapshot(tmp_path):
             "Provider",
             "Company",
             str(target),
+            "--format",
+            "dto",
         ],
         cwd=tmp_path,
         capture_output=True,

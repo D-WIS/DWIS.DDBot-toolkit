@@ -30,7 +30,7 @@ def test_cli_from_other_directory(tmp_path: Path, mode: str):
     else:
         target = tmp_path / "mixed.json"
         args = [PROVIDER, "--input", str(source), COMPANY, "-o", str(target)]
-    result = run_cli(*args, cwd=tmp_path)
+    result = run_cli(*args, "--format", "dto", cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert normalize_fields(json.loads(target.read_text(encoding="utf-8"))) == normalize_fields(
         json.loads(read_fixture("example", "json"))

@@ -1,0 +1,15 @@
+# intent: standpipe pressure measured by a pressure sensor
+MeasurementDevice:standpipePressureSensor
+DrillingDataPoint:standpipePressureRaw
+standpipePressureRaw IsMeasuredBy standpipePressureSensor
+standpipePressureRaw IsGeneratedBy standpipePressureSensor
+# quantity: standpipe pressure
+DrillingSignal:pressureDrilling_Signal
+standpipePressureRaw HasValue pressureDrilling_Signal
+standpipePressureRaw IsOfMeasurableQuantity PressureDrillingQuantity
+# unit: MPa
+pressureDrilling_Signal HasUnitOfMeasure Megapascal
+# location: bottom of the standpipe
+MudStandpipe:standPipe#01
+standpipePressureRaw IsPhysicallyLocatedAt standPipe#01
+SPP:standpipePressureRaw

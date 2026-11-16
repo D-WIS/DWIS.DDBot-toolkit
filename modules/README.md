@@ -25,6 +25,7 @@ modules/
 | Module | Purpose | Implementations |
 | --- | --- | --- |
 | [manifest-creation](manifest-creation/README.md) | Convert DWIS CONFIG text to manifest JSON | Python, C# |
+| [manifest-injection](manifest-injection/README.md) | Invoke a configurable DDHub injection method and verify created nodes | Python |
 
 ## Adding and maintaining modules
 

@@ -44,7 +44,8 @@ def normalize_fields(value):
 
 
 def create(text: str, provider: str = PROVIDER, company: str = COMPANY) -> dict:
-    return manifest_creation.create_manifest(text, provider, company)
+    """Historical DTO parser output for pinned upstream equivalence tests."""
+    return manifest_creation.create_manifest(text, provider, company, output_format="dto")
 
 
 def read_fixture(name: str, suffix: str) -> str:
